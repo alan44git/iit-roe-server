@@ -31,14 +31,24 @@ function validate(data) {
   return null;
 }
 
-function computeTotal(items) {
-  let total = 0;
+// Items subtotal (straw items are free), then 10% off with ROE10, then the ₹20 fee,
+// rounded to the nearest rupee with half rounding up.
+function computeTotal(items, coupon) {
+  if (items.length === 0) return 0; // empty order: no fee
+
+  let subtotal = 0;
   for (const item of items) {
     if (item.sku === "straw") continue; // free item
-    total += item.price * item.qty;
+    subtotal += item.price * item.qty;
   }
-  if (items.length > 0) total += 20; // service fee
-  return total;
+
+  const fee = 20;
+  if (coupon === "ROE10") {
+    // 10% off the subtotal, plus fee, rounded half up.
+    // Done in integers to avoid floating-point errors: (0.9*subtotal + fee) rounded half up.
+    return Math.floor((subtotal * 9 + fee * 10 + 5) / 10);
+  }
+  return subtotal + fee;
 }
 
 function readJson(req, res, onData) {
@@ -71,7 +81,7 @@ http.createServer((req, res) => {
       return send(res, 401, { error: "missing or invalid API key" });
     }
     return readJson(req, res, (data) => {
-      send(res, 200, { total: computeTotal(data.items) });
+      send(res, 200, { total: computeTotal(data.items, data.coupon) });
     });
   }
 
@@ -85,12 +95,12 @@ http.createServer((req, res) => {
         return send(res, 400, { error: "order_id must be a non-empty string" });
       }
 
-      // Retry of an order we already stored: return the same total, store nothing new.
+      // Retry of an order already stored: return the same total, store nothing new.
       if (orders.has(orderId)) {
         return send(res, 200, { order_id: orderId, total: orders.get(orderId) });
       }
 
-      const total = computeTotal(data.items);
+      const total = computeTotal(data.items, data.coupon);
       orders.set(orderId, total);
       send(res, 201, { order_id: orderId, total });
     });
