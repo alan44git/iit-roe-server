@@ -1,6 +1,7 @@
 const http = require("http");
 
 const port = process.env.PORT || 3000;
+const API_KEY = process.env.API_KEY || "key-8ce0a43b1422d608d6c3";
 
 function send(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json" });
@@ -36,6 +37,10 @@ http.createServer((req, res) => {
   }
 
   if (req.method === "POST" && path === "/total") {
+    if (req.headers["x-api-key"] !== API_KEY) {
+      return send(res, 401, { error: "missing or invalid API key" });
+    }
+
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
