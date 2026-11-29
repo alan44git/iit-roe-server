@@ -3,6 +3,8 @@ const http = require("http");
 const port = process.env.PORT || 3000;
 const API_KEY = process.env.API_KEY || "key-8ce0a43b1422d608d6c3";
 
+const orders = new Map(); // order_id -> total
+
 function send(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(obj));
@@ -29,6 +31,34 @@ function validate(data) {
   return null;
 }
 
+function computeTotal(items) {
+  let total = 0;
+  for (const item of items) {
+    if (item.sku === "straw") continue; // free item
+    total += item.price * item.qty;
+  }
+  if (items.length > 0) total += 20; // service fee
+  return total;
+}
+
+function readJson(req, res, onData) {
+  let body = "";
+  req.on("data", (chunk) => (body += chunk));
+  req.on("end", () => {
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      return send(res, 400, { error: "body is not valid JSON" });
+    }
+    const problem = validate(data);
+    if (problem) {
+      return send(res, 400, { error: problem });
+    }
+    onData(data);
+  });
+}
+
 http.createServer((req, res) => {
   const path = req.url.split("?")[0];
 
@@ -40,32 +70,39 @@ http.createServer((req, res) => {
     if (req.headers["x-api-key"] !== API_KEY) {
       return send(res, 401, { error: "missing or invalid API key" });
     }
-
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
-      let data;
-      try {
-        data = JSON.parse(body);
-      } catch {
-        return send(res, 400, { error: "body is not valid JSON" });
-      }
-
-      const problem = validate(data);
-      if (problem) {
-        return send(res, 400, { error: problem });
-      }
-
-      let total = 0;
-      for (const item of data.items) {
-        if (item.sku === "straw") continue; // free item
-        total += item.price * item.qty;
-      }
-      if (data.items.length > 0) total += 20; // service fee
-
-      send(res, 200, { total });
+    return readJson(req, res, (data) => {
+      send(res, 200, { total: computeTotal(data.items) });
     });
-    return;
+  }
+
+  if (req.method === "POST" && path === "/orders") {
+    if (req.headers["x-api-key"] !== API_KEY) {
+      return send(res, 401, { error: "missing or invalid API key" });
+    }
+    return readJson(req, res, (data) => {
+      const orderId = data.order_id;
+      if (typeof orderId !== "string" || orderId.length === 0) {
+        return send(res, 400, { error: "order_id must be a non-empty string" });
+      }
+
+      // Retry of an order we already stored: return the same total, store nothing new.
+      if (orders.has(orderId)) {
+        return send(res, 200, { order_id: orderId, total: orders.get(orderId) });
+      }
+
+      const total = computeTotal(data.items);
+      orders.set(orderId, total);
+      send(res, 201, { order_id: orderId, total });
+    });
+  }
+
+  if (req.method === "GET" && path === "/orders/summary") {
+    if (req.headers["x-api-key"] !== API_KEY) {
+      return send(res, 401, { error: "missing or invalid API key" });
+    }
+    let revenue = 0;
+    for (const total of orders.values()) revenue += total;
+    return send(res, 200, { count: orders.size, revenue });
   }
 
   send(res, 404, { error: "not found" });
