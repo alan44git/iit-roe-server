@@ -7,6 +7,27 @@ function send(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
+function validate(data) {
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    return "body must be a JSON object";
+  }
+  if (!Array.isArray(data.items)) {
+    return "items must be a list";
+  }
+  for (const item of data.items) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      return "each item must be an object";
+    }
+    if (typeof item.price !== "number" || !Number.isFinite(item.price) || item.price < 0) {
+      return "price must be a number of 0 or more";
+    }
+    if (!Number.isInteger(item.qty) || item.qty < 1) {
+      return "qty must be a whole number of 1 or more";
+    }
+  }
+  return null;
+}
+
 http.createServer((req, res) => {
   const path = req.url.split("?")[0];
 
@@ -20,18 +41,22 @@ http.createServer((req, res) => {
     req.on("end", () => {
       let data;
       try {
-        data = JSON.parse(body || "{}");
+        data = JSON.parse(body);
       } catch {
-        return send(res, 400, { error: "invalid json" });
+        return send(res, 400, { error: "body is not valid JSON" });
       }
 
-      const items = Array.isArray(data.items) ? data.items : [];
-      let total = 0;
-      for (const item of items) {
-        if (item.sku === "straw") continue; // free item
-        total += Number(item.price) * Number(item.qty);
+      const problem = validate(data);
+      if (problem) {
+        return send(res, 400, { error: problem });
       }
-      if (items.length > 0) total += 20; // service fee
+
+      let total = 0;
+      for (const item of data.items) {
+        if (item.sku === "straw") continue; // free item
+        total += item.price * item.qty;
+      }
+      if (data.items.length > 0) total += 20; // service fee
 
       send(res, 200, { total });
     });
